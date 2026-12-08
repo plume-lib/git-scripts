@@ -19,3 +19,7 @@ check_result() {
 check_result prefer-open 8342
 check_result fallback-to-non-open 39
 check_result prefer-cross-repository 8342
+check_result prefer-cross-repository-in-one-response 8347
+check_result prefer-tracked-owner 41
+check_result fallback-ignores-cross-repository 39
+check_result cross-repository-null 41

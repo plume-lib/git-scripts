@@ -1,32 +1,96 @@
 #!/bin/sh
 
+# Each scenario, given by $PR_NUMBER_TEST_SCENARIO, defines the pull requests
+# whose head branch is issue8340.  Each pull request is written as
+# NUMBER:HEAD-OWNER:IS-CROSS-REPOSITORY.
+case "$PR_NUMBER_TEST_SCENARIO" in
+  prefer-open)
+    smillst_open=
+    typetools_open=8342:smillst:true
+    smillst_all=39:smillst:false
+    typetools_all=
+    ;;
+  fallback-to-non-open)
+    smillst_open=
+    typetools_open=
+    smillst_all=39:smillst:false
+    typetools_all=
+    ;;
+  prefer-cross-repository)
+    smillst_open=41:smillst:false
+    typetools_open=8342:smillst:true
+    smillst_all=39:smillst:false
+    typetools_all=
+    ;;
+  prefer-cross-repository-in-one-response)
+    smillst_open=
+    typetools_open="8346:typetools:false 8347:typetools:true"
+    smillst_all=
+    typetools_all=
+    ;;
+  prefer-tracked-owner)
+    smillst_open=41:smillst:false
+    typetools_open=8345:typetools:true
+    smillst_all=
+    typetools_all=
+    ;;
+  fallback-ignores-cross-repository)
+    smillst_open=
+    typetools_open=
+    smillst_all=39:smillst:false
+    typetools_all=8300:smillst:true
+    ;;
+  cross-repository-null)
+    smillst_open=41:smillst:null
+    typetools_open=
+    smillst_all=
+    typetools_all=
+    ;;
+  *)
+    echo "unexpected scenario: $PR_NUMBER_TEST_SCENARIO" >&2
+    exit 1
+    ;;
+esac
+
+# Print a JSON array of pull requests, as "gh pr list --json" does.
+# Arguments: pull requests in the form NUMBER:HEAD-OWNER:IS-CROSS-REPOSITORY.
+print_prs() {
+  separator=
+  printf '['
+  for pr in "$@"; do
+    number=${pr%%:*}
+    rest=${pr#*:}
+    owner=${rest%%:*}
+    cross=${rest#*:}
+    printf '%s{"number":%s,"headRepositoryOwner":{"login":"%s"},"isCrossRepository":%s}' \
+      "$separator" "$number" "$owner" "$cross"
+    separator=,
+  done
+  printf ']\n'
+}
+
 fields=number,headRepositoryOwner,isCrossRepository
+# The variables that hold the scenario's pull requests are deliberately unquoted
+# below, so that the shell splits each into its pull requests.
 case "$*" in
   "repo view git@github.com:smillst/checker-framework.git --json nameWithOwner,parent")
     echo '{"nameWithOwner":"smillst/checker-framework","parent":{"owner":{"login":"typetools"},"name":"checker-framework"}}'
     ;;
   "pr list --repo smillst/checker-framework --head issue8340 --state open --json $fields")
-    if [ "$PR_NUMBER_TEST_SCENARIO" = prefer-cross-repository ]; then
-      echo '[{"number":41,"headRepositoryOwner":{"login":"smillst"},"isCrossRepository":false}]'
-    else
-      echo '[]'
-    fi
+    # shellcheck disable=SC2086
+    print_prs $smillst_open
     ;;
   "pr list --repo typetools/checker-framework --head issue8340 --state open --json $fields")
-    case "$PR_NUMBER_TEST_SCENARIO" in
-      prefer-open | prefer-cross-repository)
-        echo '[{"number":8342,"headRepositoryOwner":{"login":"smillst"},"isCrossRepository":true}]'
-        ;;
-      *)
-        echo '[]'
-        ;;
-    esac
+    # shellcheck disable=SC2086
+    print_prs $typetools_open
     ;;
   "pr list --repo smillst/checker-framework --head issue8340 --state all --json $fields")
-    echo '[{"number":39,"headRepositoryOwner":{"login":"smillst"},"isCrossRepository":false}]'
+    # shellcheck disable=SC2086
+    print_prs $smillst_all
     ;;
   "pr list --repo typetools/checker-framework --head issue8340 --state all --json $fields")
-    echo '[]'
+    # shellcheck disable=SC2086
+    print_prs $typetools_all
     ;;
   *)
     echo "unexpected gh invocation: $*" >&2
