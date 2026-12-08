@@ -82,13 +82,15 @@ fi
 #  * Prefer a pull request whose head repository belongs to the owner of the
 #    tracked remote's repository.  Otherwise a same-named branch of another
 #    remote could displace the branch that the user pushed.
-#  * In the pass over open pull requests only, prefer a pull request from a fork
-#    to another repository (such as the fork's parent) to one within a single
+#  * In the pass over open pull requests, prefer a pull request from a fork to
+#    another repository (such as the fork's parent) to one within a single
 #    repository.  A branch in a fork can have an open pull request within the
-#    fork as well as an open pull request to the fork's parent.  The pass over
-#    all pull requests does not apply this preference, because it would let a
-#    long-closed pull request to the fork's parent displace a recently merged
-#    pull request within the fork.
+#    fork as well as an open pull request to the fork's parent.
+#  * In the pass over all pull requests, which finds only closed and merged
+#    ones (the first pass would have found an open one), prefer the most
+#    recently closed pull request, in any repository.  A preference for a pull
+#    request from a fork would let a long-closed pull request to the fork's
+#    parent displace a recently merged pull request within the fork.
 #  * Otherwise, keep the order of the repositories in $repos and, within one
 #    repository, the order of gh's output (newest first).
 # gh does not accept the "owner:branch" form for --head, so match the head
@@ -98,14 +100,18 @@ for state in open all; do
   result=$(
     for repo in $repos; do
       gh pr list --repo "$repo" --head "$head_branch" --state "$state" \
-        --json "$field",headRepositoryOwner,isCrossRepository || true
+        --json "$field",headRepositoryOwner,isCrossRepository,closedAt || true
     done \
       | jq -rs --arg owners "$owners" --arg tracked_owner "$tracked_owner" \
         --arg field "$field" --arg state "$state" \
         '[.[][] | select(.headRepositoryOwner.login as $o | $owners | split(" ") | index($o))]
          | to_entries
          | sort_by((.value.headRepositoryOwner.login != $tracked_owner),
-                   ($state == "open" and .value.isCrossRepository != true),
+                   (if $state == "open"
+                    then .value.isCrossRepository != true
+                    # A null closedAt (an open pull request) counts as newest.
+                    else -(.value.closedAt // "9999-12-31T23:59:59Z" | fromdateiso8601)
+                    end),
                    .key)
          | first // empty
          | .value[$field]'
