@@ -18,3 +18,4 @@ check_result() {
 
 check_result prefer-open 8342
 check_result fallback-to-non-open 39
+check_result prefer-cross-repository 8342
