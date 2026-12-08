@@ -1,21 +1,125 @@
 #!/bin/sh
 
+# $PR_NUMBER_TEST_SCENARIO names a scenario, which defines the pull requests
+# whose head branch is issue8340.  Each variable below lists pull requests in
+# the form NUMBER:HEAD-OWNER:IS-CROSS-REPOSITORY[:CLOSED-AT], where CLOSED-AT is
+# a time such as 2026-12-01T00:00:00Z.  A pull request without CLOSED-AT is
+# open.
+# The data is synthetic.  Some scenarios contain pull requests that GitHub
+# rarely or never produces, such as a cross-repository pull request whose head
+# owner, typetools, also owns the base repository typetools/checker-framework.
+# Such a scenario tests how pr-number ranks the pull requests of an owner other
+# than the tracked remote's owner.
+case "$PR_NUMBER_TEST_SCENARIO" in
+  prefer-open)
+    smillst_open=
+    typetools_open=8342:smillst:true
+    smillst_all=39:smillst:false:2026-12-01T00:00:00Z
+    typetools_all=
+    ;;
+  fallback-to-non-open)
+    smillst_open=
+    typetools_open=
+    smillst_all=39:smillst:false:2026-12-01T00:00:00Z
+    typetools_all=
+    ;;
+  prefer-cross-repository)
+    smillst_open=41:smillst:false
+    typetools_open=8342:smillst:true
+    smillst_all=39:smillst:false:2026-12-01T00:00:00Z
+    typetools_all=
+    ;;
+  prefer-cross-repository-in-one-response)
+    smillst_open=
+    typetools_open="8346:typetools:false 8347:typetools:true"
+    smillst_all=
+    typetools_all=
+    ;;
+  prefer-tracked-owner)
+    smillst_open=41:smillst:false
+    typetools_open=8345:typetools:true
+    smillst_all=
+    typetools_all=
+    ;;
+  fallback-ignores-cross-repository)
+    smillst_open=
+    typetools_open=
+    smillst_all=39:smillst:false:2026-12-01T00:00:00Z
+    typetools_all=8300:smillst:true:2025-01-01T00:00:00Z
+    ;;
+  fallback-prefers-recently-closed)
+    smillst_open=
+    typetools_open=
+    smillst_all=39:smillst:false:2023-01-01T00:00:00Z
+    typetools_all=8342:smillst:true:2026-12-07T00:00:00Z
+    ;;
+  fallback-prefers-tracked-owner)
+    smillst_open=
+    typetools_open=
+    smillst_all=
+    typetools_all="8301:typetools:false:2026-12-07T00:00:00Z 8300:smillst:true:2025-01-01T00:00:00Z"
+    ;;
+  cross-repository-null)
+    smillst_open=41:smillst:null
+    typetools_open=
+    smillst_all=
+    typetools_all=
+    ;;
+  *)
+    echo "unexpected scenario: $PR_NUMBER_TEST_SCENARIO" >&2
+    exit 1
+    ;;
+esac
+
+# Print a JSON array of pull requests, as "gh pr list --json" does.
+# Arguments: the pull requests' base repository's GitHub slug, such as
+# typetools/checker-framework, and then pull requests in the form
+# NUMBER:HEAD-OWNER:IS-CROSS-REPOSITORY[:CLOSED-AT].
+print_prs() {
+  base_repo=$1
+  shift
+  separator=
+  printf '['
+  for pr in "$@"; do
+    number=${pr%%:*}
+    rest=${pr#*:}
+    owner=${rest%%:*}
+    rest=${rest#*:}
+    cross=${rest%%:*}
+    case "$rest" in
+      *:*) closed_at="\"${rest#*:}\"" ;;
+      *) closed_at=null ;;
+    esac
+    printf '%s{"number":%s,"url":"https://github.com/%s/pull/%s","headRepositoryOwner":{"login":"%s"},"isCrossRepository":%s,"closedAt":%s}' \
+      "$separator" "$number" "$base_repo" "$number" "$owner" "$cross" "$closed_at"
+    separator=,
+  done
+  printf ']\n'
+}
+
+# pr-number requests the number, or with --url the URL, and then these fields.
+fields=headRepositoryOwner,isCrossRepository,closedAt
+# The case arms below deliberately leave the scenario's variables unquoted, so
+# that the shell splits each variable into its pull requests.
 case "$*" in
   "repo view git@github.com:smillst/checker-framework.git --json nameWithOwner,parent")
     echo '{"nameWithOwner":"smillst/checker-framework","parent":{"owner":{"login":"typetools"},"name":"checker-framework"}}'
     ;;
-  "pr list --repo smillst/checker-framework --head issue8340 --state open --json number,headRepositoryOwner")
-    echo '[]'
+  "pr list --repo smillst/checker-framework --head issue8340 --state open --json "[a-z]*",$fields")
+    # shellcheck disable=SC2086
+    print_prs smillst/checker-framework $smillst_open
     ;;
-  "pr list --repo typetools/checker-framework --head issue8340 --state open --json number,headRepositoryOwner")
-    if [ "$PR_NUMBER_TEST_SCENARIO" = prefer-open ]; then
-      echo '[{"number":8342,"headRepositoryOwner":{"login":"smillst"}}]'
-    else
-      echo '[]'
-    fi
+  "pr list --repo typetools/checker-framework --head issue8340 --state open --json "[a-z]*",$fields")
+    # shellcheck disable=SC2086
+    print_prs typetools/checker-framework $typetools_open
     ;;
-  "pr list --repo smillst/checker-framework --head issue8340 --state all --json number,headRepositoryOwner")
-    echo '[{"number":39,"headRepositoryOwner":{"login":"smillst"}}]'
+  "pr list --repo smillst/checker-framework --head issue8340 --state all --json "[a-z]*",$fields")
+    # shellcheck disable=SC2086
+    print_prs smillst/checker-framework $smillst_all
+    ;;
+  "pr list --repo typetools/checker-framework --head issue8340 --state all --json "[a-z]*",$fields")
+    # shellcheck disable=SC2086
+    print_prs typetools/checker-framework $typetools_all
     ;;
   *)
     echo "unexpected gh invocation: $*" >&2

@@ -48,6 +48,9 @@ add_word() {
 # Resolving from each remote's URL avoids gh's base-repo guessing.
 repos=
 owners=
+# The owner of the repository of the remote that the branch tracks, such as
+# "smillst" for git@github.com:smillst/checker-framework.git.
+tracked_owner=
 for r in "$remote" $(git remote | grep -v -x "$remote"); do
   if ! remote_url=$(git remote get-url "$r" 2> /dev/null); then
     continue
@@ -60,6 +63,10 @@ for r in "$remote" $(git remote | grep -v -x "$remote"); do
       | jq -r '.nameWithOwner, (if .parent then .parent.owner.login + "/" + .parent.name else empty end)'); do
     repos=$(add_word "$repos" "$repo")
     owners=$(add_word "$owners" "${repo%%/*}")
+    # The first repository of the tracked remote is the remote's own.
+    if [ "$r" = "$remote" ] && [ -z "$tracked_owner" ]; then
+      tracked_owner=${repo%%/*}
+    fi
   done
 done
 
@@ -71,20 +78,48 @@ fi
 # Prefer an open pull request in any repository to a closed or merged pull
 # request in an earlier repository.  A branch in a fork often has a closed pull
 # request within the fork as well as an open pull request to the fork's parent.
+# Within each of those two passes:
+#  * Prefer a pull request whose head repository belongs to the owner of the
+#    tracked remote's repository.  Otherwise a same-named branch of another
+#    remote could displace the branch that the user pushed.
+#  * In the pass over open pull requests, prefer a pull request from a fork to
+#    another repository (such as the fork's parent) to one within a single
+#    repository.  A branch in a fork can have an open pull request within the
+#    fork as well as an open pull request to the fork's parent.
+#  * In the pass over all pull requests, which finds only closed and merged
+#    ones (the first pass would have found an open one), prefer the most
+#    recently closed pull request, in any repository.  A preference for a pull
+#    request from a fork would let a long-closed pull request to the fork's
+#    parent displace a recently merged pull request within the fork.
+#  * Otherwise, keep the order of the repositories in $repos and, within one
+#    repository, the order of gh's output (newest first).
 # gh does not accept the "owner:branch" form for --head, so match the head
 # repository's owner afterward.  Otherwise a same-named branch in an unrelated
 # fork could be reported.
 for state in open all; do
-  for repo in $repos; do
-    result=$(gh pr list --repo "$repo" --head "$head_branch" --state "$state" \
-      --json "$field",headRepositoryOwner \
-      | jq -r --arg owners "$owners" --arg field "$field" \
-        '[.[] | select(.headRepositoryOwner.login as $o | $owners | split(" ") | index($o)) | .[$field]] | first // empty')
-    if [ -n "$result" ]; then
-      echo "$result"
-      exit 0
-    fi
-  done
+  result=$(
+    for repo in $repos; do
+      gh pr list --repo "$repo" --head "$head_branch" --state "$state" \
+        --json "$field",headRepositoryOwner,isCrossRepository,closedAt || true
+    done \
+      | jq -rs --arg owners "$owners" --arg tracked_owner "$tracked_owner" \
+        --arg field "$field" --arg state "$state" \
+        '[.[][] | select(.headRepositoryOwner.login as $o | $owners | split(" ") | index($o))]
+         | to_entries
+         | sort_by((.value.headRepositoryOwner.login != $tracked_owner),
+                   (if $state == "open"
+                    then .value.isCrossRepository != true
+                    # A null closedAt (an open pull request) counts as newest.
+                    else -(.value.closedAt // "9999-12-31T23:59:59Z" | fromdateiso8601)
+                    end),
+                   .key)
+         | first // empty
+         | .value[$field]'
+  )
+  if [ -n "$result" ]; then
+    echo "$result"
+    exit 0
+  fi
 done
 
 echo "pr-number: no pull request found for branch $head_branch in $repos" >&2
