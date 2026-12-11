@@ -102,6 +102,12 @@ Creates a scratch repository containing a merge conflict, then runs
 `git mergetool` on it, so that you can test your Git mergetool.
 [Documentation](git-test-mergetool) at top of file.
 
+### merge-keep-both-additions
+
+A git merge driver that resolves each conflict in which both sides only added
+lines, by keeping both sides' lines.
+[Documentation](merge-keep-both-additions) at top of file.
+
 ### resolve-adjacent-conflicts
 
 Edits files in place to resolve git conflicts that arise from edits to

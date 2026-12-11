@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+
+# merge-keep-both-additions:  a git merge driver that keeps the lines that
+# both sides added at the same place.
+#
+# This driver merges a file with `git merge-file`, as git's default merge
+# driver does, but it resolves each conflict in which both sides only added
+# lines (that is, the base version of the conflict is empty).  If one side's
+# added lines are a prefix or a suffix of the other side's added lines, the
+# driver keeps the longer side's lines; otherwise, it keeps our lines and then
+# their lines.  It leaves every other conflict, such as one in which both
+# sides edited the same line, for a person to resolve.
+#
+# This driver is useful for a file to which each branch adds entries at the
+# same place, such as a changelog or a list of release notes.  Unlike git's
+# built-in "union" driver, it does not keep both versions of a line that both
+# sides edited.
+#
+# To use this driver, put this script on your PATH, and configure git:
+#   git config --global merge.keep-both-additions.name "for pure additions, keep both"
+#   git config --global merge.keep-both-additions.driver "merge-keep-both-additions %O %A %B %L %P %S %X %Y"
+# (The placeholders %S, %X, and %Y require git 2.44 or later.  With an older
+# git, omit them.)
+# Then, assign the driver to files in a .gitattributes file (or in
+# .git/info/attributes, or in the file that `core.attributesFile` names):
+#   CHANGELOG.md merge=keep-both-additions
+#
+# Usage (git calls the driver; you do not call it directly):
+#   merge-keep-both-additions BASE OURS THEIRS [MARKER_SIZE [PATHNAME [BASE_LABEL OURS_LABEL THEIRS_LABEL]]]
+# BASE, OURS, and THEIRS are the three versions of the file.  The driver
+# writes the merge result to OURS.  MARKER_SIZE is the length of each
+# conflict marker (default 7).  PATHNAME is the file's path in the
+# repository.  BASE_LABEL, OURS_LABEL, and THEIRS_LABEL are the labels that
+# the conflict markers show, such as a branch name; they default to "base",
+# PATHNAME, and "theirs".
+#
+# The exit status is 0 if no conflict remains, 1 if any conflict remains, and
+# greater than 1 on error.
+#
+# Limitations:
+#  * When both sides added lines at the same place, and neither side's lines
+#    are a prefix or a suffix of the other side's, our lines come first.  If
+#    the file's order matters within such a place, check the result.
+#  * When both sides added lines at the same place, a line that both sides
+#    added appears twice in the result, unless one side's lines are a prefix
+#    or a suffix of the other side's.  For example, if we added X and they
+#    added X and Y, the result contains X and Y, but if we added X and Z and
+#    they added X and Y, the result contains X, Z, X, and Y.
+#  * When both sides added lines at the end of a file that lacks a final
+#    newline, the result ends with a newline.
+#  * The conflict markers of each remaining conflict are diff3-style, whatever
+#    `merge.conflictStyle` says, because the driver needs the base section of
+#    each conflict to decide whether to resolve it.
+#  * Git calls a merge driver only for a merge on your machine.  A merge on a
+#    server, such as GitHub's "Update branch" button, does not use it.
+
+set -uo pipefail
+
+case "$#" in
+  3 | 4 | 5 | 8) ;;
+  *)
+    echo "Usage: $0 BASE OURS THEIRS [MARKER_SIZE [PATHNAME [BASE_LABEL OURS_LABEL THEIRS_LABEL]]]" >&2
+    exit 2
+    ;;
+esac
+
+base=$1
+ours=$2
+theirs=$3
+marker_size=${4:-7}
+pathname=${5:-$2}
+base_label=${6:-base}
+ours_label=${7:-$pathname}
+theirs_label=${8:-theirs}
+
+merged="$ours.merge-keep-both-additions.merged"
+resolved="$ours.merge-keep-both-additions.resolved"
+trap 'rm -f "$merged" "$resolved"' EXIT
+
+# The awk program below finds conflicts by their markers.  So that no line of
+# the three versions looks like a conflict marker, `git merge-file` writes
+# markers that are longer than any run of marker characters that begins a line
+# of the three versions.  The awk program shortens the markers of each
+# remaining conflict to MARKER_SIZE.
+longest_run=$(awk '
+  match($0, /^(<+|=+|>+|[|]+)/) && RLENGTH > longest { longest = RLENGTH }
+  END { print longest + 0 }
+' "$base" "$ours" "$theirs") || exit 2
+internal_marker_size=$((longest_run + 1))
+if [ "$internal_marker_size" -lt "$marker_size" ]; then
+  internal_marker_size=$marker_size
+fi
+
+git merge-file -p --diff3 --marker-size="$internal_marker_size" \
+  -L "$ours_label" -L "$base_label" -L "$theirs_label" "$ours" "$base" "$theirs" > "$merged"
+merge_file_status=$?
+# `git merge-file` exits with the number of conflicts (at most 127), or with a
+# larger value on error.
+if [ "$merge_file_status" -gt 127 ]; then
+  echo "$0: git merge-file failed with status $merge_file_status" >&2
+  exit 2
+fi
+if [ "$merge_file_status" -eq 0 ]; then
+  cat "$merged" > "$ours" || exit 2
+  exit 0
+fi
+
+# 1 if the output of `git merge-file` ends with a newline, and 0 if not.
+final_newline=$(tail -c 1 "$merged" | wc -l | tr -d ' ') || exit 2
+
+# The awk program copies its input, resolving each conflict whose base section
+# is empty.  It exits with status 1 if any conflict remains, and with status 2
+# if the input ends inside a conflict.  Its output ends with a newline only if
+# its input does.
+awk -v marker_size="$internal_marker_size" -v output_marker_size="$marker_size" \
+  -v final_newline="$final_newline" '
+  # Return `k` copies of the string `c`.
+  function repeat(c, k,   s) { s = ""; while (k-- > 0) s = s c; return s }
+  # True if `line` is the conflict marker `marker`, alone or followed by a label.
+  function is_marker(line, marker) {
+    return line == marker || index(line, marker " ") == 1
+  }
+  # True if the lines `s` are a prefix of the lines `t`.  Each of `s` and `t`
+  # is a string of zero or more lines, each ending with a newline.
+  function is_prefix(s, t) { return substr(t, 1, length(s)) == s }
+  # True if the lines `s` are a suffix of the lines `t`.  Each of `s` and `t`
+  # is a string of zero or more lines, each ending with a newline.
+  function is_suffix(s, t,   start) {
+    start = length(t) - length(s)
+    return start >= 0 && substr(t, start + 1) == s && (start == 0 || substr(t, start, 1) == "\n")
+  }
+  # Return the marker line `line`, with its marker shortened to
+  # `output_marker_size` characters.  The label and any carriage return remain.
+  function shorten(line) {
+    return repeat(substr(line, 1, 1), output_marker_size) substr(line, marker_size + 1)
+  }
+  # Write the text that the previous call to `emit` held back, and hold back
+  # `text`, so that the END action can remove the final newline.
+  function emit(text) { printf "%s", held; held = text }
+  BEGIN {
+    ours_marker = repeat("<", marker_size)
+    base_marker = repeat("|", marker_size)
+    theirs_marker = repeat("=", marker_size)
+    end_marker = repeat(">", marker_size)
+    # The section of a conflict that the current line is in:  0 if not in a
+    # conflict, 1 for ours, 2 for base, 3 for theirs.
+    section = 0
+    conflicts = 0
+    held = ""
+  }
+  {
+    # The current line without the carriage return of a CRLF line ending, to
+    # compare with the conflict markers.
+    line = $0
+    sub(/\r$/, "", line)
+  }
+  section == 0 && is_marker(line, ours_marker) {
+    section = 1; ours = base = theirs = ""; ours_line = $0; next
+  }
+  section == 1 && is_marker(line, base_marker) { section = 2; base_line = $0; next }
+  section == 2 && line == theirs_marker { section = 3; theirs_line = $0; next }
+  section == 3 && is_marker(line, end_marker) {
+    if (base == "") {
+      # Both sides only added lines.  If the lines of one side are a prefix or
+      # a suffix of the lines of the other side, keep only the longer lines.
+      if (is_prefix(ours, theirs) || is_suffix(ours, theirs)) {
+        emit(theirs)
+      } else if (is_prefix(theirs, ours) || is_suffix(theirs, ours)) {
+        emit(ours)
+      } else {
+        emit(ours theirs)
+      }
+    } else {
+      emit(shorten(ours_line) "\n" ours shorten(base_line) "\n" base \
+        shorten(theirs_line) "\n" theirs shorten($0) "\n")
+      conflicts++
+    }
+    section = 0
+    next
+  }
+  section == 1 { ours = ours $0 "\n"; next }
+  section == 2 { base = base $0 "\n"; next }
+  section == 3 { theirs = theirs $0 "\n"; next }
+  { emit($0 "\n") }
+  END {
+    if (section != 0) {
+      print "merge-keep-both-additions: the output of git merge-file ends inside a conflict" > "/dev/stderr"
+      exit 2
+    }
+    if (final_newline == 0) {
+      sub(/\n$/, "", held)
+    }
+    printf "%s", held
+    exit (conflicts > 0)
+  }
+' "$merged" > "$resolved"
+awk_status=$?
+if [ "$awk_status" -gt 1 ]; then
+  echo "$0: awk failed with status $awk_status" >&2
+  # Leave the conflicts for a person to resolve, rather than leave OURS as it
+  # is, which would drop their changes.  The conflict markers are longer than
+  # MARKER_SIZE.
+  cat "$merged" > "$ours"
+  exit 2
+fi
+
+cat "$resolved" > "$ours" || exit 2
+exit "$awk_status"
