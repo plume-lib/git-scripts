@@ -145,6 +145,22 @@ expect_driver no-final-newline \
   0 \
   'A\nb\nC'
 
+# A merge with a conflict keeps a file that lacks a final newline as it is.
+expect_driver conflict-no-final-newline \
+  'a\nb' \
+  'a\nX\nb' \
+  'a\nY\nb' \
+  0 \
+  'a\nX\nY\nb'
+
+# The same, with a conflict that remains.
+expect_driver remaining-conflict-no-final-newline \
+  'a\nb\nc' \
+  'A\nb\nc' \
+  'B\nb\nc' \
+  1 \
+  '<<<<<<< ours\nA\n||||||| base\na\n=======\nB\n>>>>>>> theirs\nb\nc'
+
 # When our additions are a prefix of theirs, the driver keeps their additions.
 expect_driver ours-prefix-of-theirs \
   'a\nb\n' \
