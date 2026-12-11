@@ -3,11 +3,11 @@
 # merge-keep-both-additions:  a git merge driver that keeps the lines that
 # both sides added at the same place.
 #
-# This driver merges a file as git's default merge driver does, but it
-# resolves each conflict in which both sides only added lines (that is, the
-# base version of the conflict is empty) by keeping our lines and then their
-# lines.  It leaves every other conflict, such as one in which both sides edited
-# the same line, for a person to resolve, with diff3-style conflict markers.
+# This driver merges a file with `git merge-file`, as git's default merge
+# driver does, but it resolves each conflict in which both sides only added
+# lines (that is, the base version of the conflict is empty) by keeping our
+# lines and then their lines.  It leaves every other conflict, such as one in
+# which both sides edited the same line, for a person to resolve.
 #
 # This driver is useful for a file to which each branch adds entries at the
 # same place, such as a changelog or a list of release notes.  Unlike git's
@@ -15,18 +15,20 @@
 # sides edited.
 #
 # To use this driver, put this script on your PATH, and configure git:
-#   git config --global merge.keep-both-additions.name "keep lines that both sides added"
-#   git config --global merge.keep-both-additions.driver "merge-keep-both-additions %O %A %B %L %P"
+#   git config --global merge.keep-both-additions.name "for pure additions, keep both"
+#   git config --global merge.keep-both-additions.driver "merge-keep-both-additions %O %A %B %L %P %S %X %Y"
 # Then, assign the driver to files in a .gitattributes file (or in
 # .git/info/attributes, or in the file that `core.attributesFile` names):
 #   CHANGELOG.md merge=keep-both-additions
 #
 # Usage (git calls the driver; you do not call it directly):
-#   merge-keep-both-additions BASE OURS THEIRS [MARKER_SIZE [PATHNAME]]
+#   merge-keep-both-additions BASE OURS THEIRS [MARKER_SIZE [PATHNAME [BASE_LABEL OURS_LABEL THEIRS_LABEL]]]
 # BASE, OURS, and THEIRS are the three versions of the file.  The driver
 # writes the merge result to OURS.  MARKER_SIZE is the length of each
 # conflict marker (default 7).  PATHNAME is the file's path in the
-# repository, which the conflict markers show.
+# repository.  BASE_LABEL, OURS_LABEL, and THEIRS_LABEL are the labels that
+# the conflict markers show, such as a branch name; they default to "base",
+# PATHNAME, and "theirs".
 #
 # The exit status is 0 if no conflict remains, 1 if any conflict remains, and
 # greater than 1 on error.
@@ -34,28 +36,53 @@
 # Limitations:
 #  * When both sides added lines at the same place, our lines come first.
 #    If the file's order matters within such a place, check the result.
+#  * When both sides added the same line at the same place, the result
+#    contains that line twice, as with git's "union" driver.
+#  * The conflict markers of each remaining conflict are diff3-style, whatever
+#    `merge.conflictStyle` says, because the driver needs the base section of
+#    each conflict to decide whether to resolve it.
 #  * Git calls a merge driver only for a merge on your machine.  A merge on a
 #    server, such as GitHub's "Update branch" button, does not use it.
 
 set -uo pipefail
 
-if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
-  echo "Usage: $0 BASE OURS THEIRS [MARKER_SIZE [PATHNAME]]" >&2
-  exit 2
-fi
+case "$#" in
+  3 | 4 | 5 | 8) ;;
+  *)
+    echo "Usage: $0 BASE OURS THEIRS [MARKER_SIZE [PATHNAME [BASE_LABEL OURS_LABEL THEIRS_LABEL]]]" >&2
+    exit 2
+    ;;
+esac
 
 base=$1
 ours=$2
 theirs=$3
 marker_size=${4:-7}
 pathname=${5:-$2}
+base_label=${6:-base}
+ours_label=${7:-$pathname}
+theirs_label=${8:-theirs}
 
 merged="$ours.merge-keep-both-additions.merged"
 resolved="$ours.merge-keep-both-additions.resolved"
 trap 'rm -f "$merged" "$resolved"' EXIT
 
-git merge-file -p --diff3 --marker-size="$marker_size" \
-  -L "$pathname" -L "base" -L "theirs" "$ours" "$base" "$theirs" > "$merged"
+# The awk program below finds conflicts by their markers.  So that no line of
+# the three versions looks like a conflict marker, `git merge-file` writes
+# markers that are longer than any run of marker characters that begins a line
+# of the three versions.  The awk program shortens the markers of each
+# remaining conflict to MARKER_SIZE.
+longest_run=$(awk '
+  match($0, /^(<+|=+|>+|[|]+)/) && RLENGTH > longest { longest = RLENGTH }
+  END { print longest + 0 }
+' "$base" "$ours" "$theirs") || exit 2
+internal_marker_size=$((longest_run + 1))
+if [ "$internal_marker_size" -lt "$marker_size" ]; then
+  internal_marker_size=$marker_size
+fi
+
+git merge-file -p --diff3 --marker-size="$internal_marker_size" \
+  -L "$ours_label" -L "$base_label" -L "$theirs_label" "$ours" "$base" "$theirs" > "$merged"
 merge_file_status=$?
 # `git merge-file` exits with the number of conflicts (at most 127), or with a
 # larger value on error.
@@ -63,15 +90,25 @@ if [ "$merge_file_status" -gt 127 ]; then
   echo "$0: git merge-file failed with status $merge_file_status" >&2
   exit 2
 fi
+if [ "$merge_file_status" -eq 0 ]; then
+  cat "$merged" > "$ours" || exit 2
+  exit 0
+fi
 
 # The awk program copies its input, resolving each conflict whose base section
-# is empty.  It exits with status 1 if any conflict remains.
-awk -v marker_size="$marker_size" '
+# is empty.  It exits with status 1 if any conflict remains, and with status 2
+# if the input ends inside a conflict.
+awk -v marker_size="$internal_marker_size" -v output_marker_size="$marker_size" '
   # Return `k` copies of the string `c`.
   function repeat(c, k,   s) { s = ""; while (k-- > 0) s = s c; return s }
   # True if `line` is the conflict marker `marker`, alone or followed by a label.
   function is_marker(line, marker) {
     return line == marker || index(line, marker " ") == 1
+  }
+  # Return the marker line `line`, with its marker shortened to
+  # `output_marker_size` characters.  The label and any carriage return remain.
+  function shorten(line) {
+    return repeat(substr(line, 1, 1), output_marker_size) substr(line, marker_size + 1)
   }
   BEGIN {
     ours_marker = repeat("<", marker_size)
@@ -83,17 +120,24 @@ awk -v marker_size="$marker_size" '
     section = 0
     conflicts = 0
   }
-  section == 0 && is_marker($0, ours_marker) {
+  {
+    # The current line without the carriage return of a CRLF line ending, to
+    # compare with the conflict markers.
+    line = $0
+    sub(/\r$/, "", line)
+  }
+  section == 0 && is_marker(line, ours_marker) {
     section = 1; ours = base = theirs = ""; ours_line = $0; next
   }
-  section == 1 && is_marker($0, base_marker) { section = 2; base_line = $0; next }
-  section == 2 && $0 == theirs_marker { section = 3; next }
-  section == 3 && is_marker($0, end_marker) {
+  section == 1 && is_marker(line, base_marker) { section = 2; base_line = $0; next }
+  section == 2 && line == theirs_marker { section = 3; theirs_line = $0; next }
+  section == 3 && is_marker(line, end_marker) {
     if (base == "") {
       # Both sides only added lines.
       printf "%s%s", ours, theirs
     } else {
-      printf "%s\n%s%s\n%s%s\n%s%s\n", ours_line, ours, base_line, base, theirs_marker, theirs, $0
+      printf "%s\n%s%s\n%s%s\n%s%s\n", shorten(ours_line), ours, shorten(base_line), base,
+        shorten(theirs_line), theirs, shorten($0)
       conflicts++
     }
     section = 0
@@ -103,7 +147,13 @@ awk -v marker_size="$marker_size" '
   section == 2 { base = base $0 "\n"; next }
   section == 3 { theirs = theirs $0 "\n"; next }
   { print }
-  END { exit (conflicts > 0) }
+  END {
+    if (section != 0) {
+      print "merge-keep-both-additions: the output of git merge-file ends inside a conflict" > "/dev/stderr"
+      exit 2
+    }
+    exit (conflicts > 0)
+  }
 ' "$merged" > "$resolved"
 awk_status=$?
 if [ "$awk_status" -gt 1 ]; then
