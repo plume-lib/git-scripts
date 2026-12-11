@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+
+# merge-keep-both-additions:  a git merge driver that keeps the lines that
+# both sides added at the same place.
+#
+# This driver merges a file as git's default merge driver does, but it
+# resolves each conflict in which both sides only added lines (that is, the
+# base version of the conflict is empty) by keeping our lines and then their
+# lines.  It leaves every other conflict, such as one in which both sides edited
+# the same line, for a person to resolve, with diff3-style conflict markers.
+#
+# This driver is useful for a file to which each branch adds entries at the
+# same place, such as a changelog or a list of release notes.  Unlike git's
+# built-in "union" driver, it does not keep both versions of a line that both
+# sides edited.
+#
+# To use this driver, put this script on your PATH, and configure git:
+#   git config --global merge.keep-both-additions.name "keep lines that both sides added"
+#   git config --global merge.keep-both-additions.driver "merge-keep-both-additions %O %A %B %L %P"
+# Then, assign the driver to files in a .gitattributes file (or in
+# .git/info/attributes, or in the file that `core.attributesFile` names):
+#   CHANGELOG.md merge=keep-both-additions
+#
+# Usage (git calls the driver; you do not call it directly):
+#   merge-keep-both-additions BASE OURS THEIRS [MARKER_SIZE [PATHNAME]]
+# BASE, OURS, and THEIRS are the three versions of the file.  The driver
+# writes the merge result to OURS.  MARKER_SIZE is the length of each
+# conflict marker (default 7).  PATHNAME is the file's path in the
+# repository, which the conflict markers show.
+#
+# The exit status is 0 if no conflict remains, 1 if any conflict remains, and
+# greater than 1 on error.
+#
+# Limitations:
+#  * When both sides added lines at the same place, our lines come first.
+#    If the file's order matters within such a place, check the result.
+#  * Git calls a merge driver only for a merge on your machine.  A merge on a
+#    server, such as GitHub's "Update branch" button, does not use it.
+
+set -uo pipefail
+
+if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
+  echo "Usage: $0 BASE OURS THEIRS [MARKER_SIZE [PATHNAME]]" >&2
+  exit 2
+fi
+
+base=$1
+ours=$2
+theirs=$3
+marker_size=${4:-7}
+pathname=${5:-$2}
+
+merged="$ours.merge-keep-both-additions.merged"
+resolved="$ours.merge-keep-both-additions.resolved"
+trap 'rm -f "$merged" "$resolved"' EXIT
+
+git merge-file -p --diff3 --marker-size="$marker_size" \
+  -L "$pathname" -L "base" -L "theirs" "$ours" "$base" "$theirs" > "$merged"
+merge_file_status=$?
+# `git merge-file` exits with the number of conflicts (at most 127), or with a
+# larger value on error.
+if [ "$merge_file_status" -gt 127 ]; then
+  echo "$0: git merge-file failed with status $merge_file_status" >&2
+  exit 2
+fi
+
+# The awk program copies its input, resolving each conflict whose base section
+# is empty.  It exits with status 1 if any conflict remains.
+awk -v marker_size="$marker_size" '
+  # Return `k` copies of the string `c`.
+  function repeat(c, k,   s) { s = ""; while (k-- > 0) s = s c; return s }
+  # True if `line` is the conflict marker `marker`, alone or followed by a label.
+  function is_marker(line, marker) {
+    return line == marker || index(line, marker " ") == 1
+  }
+  BEGIN {
+    ours_marker = repeat("<", marker_size)
+    base_marker = repeat("|", marker_size)
+    theirs_marker = repeat("=", marker_size)
+    end_marker = repeat(">", marker_size)
+    # The section of a conflict that the current line is in:  0 if not in a
+    # conflict, 1 for ours, 2 for base, 3 for theirs.
+    section = 0
+    conflicts = 0
+  }
+  section == 0 && is_marker($0, ours_marker) {
+    section = 1; ours = base = theirs = ""; ours_line = $0; next
+  }
+  section == 1 && is_marker($0, base_marker) { section = 2; base_line = $0; next }
+  section == 2 && $0 == theirs_marker { section = 3; next }
+  section == 3 && is_marker($0, end_marker) {
+    if (base == "") {
+      # Both sides only added lines.
+      printf "%s%s", ours, theirs
+    } else {
+      printf "%s\n%s%s\n%s%s\n%s%s\n", ours_line, ours, base_line, base, theirs_marker, theirs, $0
+      conflicts++
+    }
+    section = 0
+    next
+  }
+  section == 1 { ours = ours $0 "\n"; next }
+  section == 2 { base = base $0 "\n"; next }
+  section == 3 { theirs = theirs $0 "\n"; next }
+  { print }
+  END { exit (conflicts > 0) }
+' "$merged" > "$resolved"
+awk_status=$?
+if [ "$awk_status" -gt 1 ]; then
+  echo "$0: awk failed with status $awk_status" >&2
+  exit 2
+fi
+
+cat "$resolved" > "$ours" || exit 2
+exit "$awk_status"
