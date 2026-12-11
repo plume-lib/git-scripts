@@ -105,8 +105,7 @@ Creates a scratch repository containing a merge conflict, then runs
 ### merge-keep-both-additions
 
 A git merge driver that resolves each conflict in which both sides only added
-lines, by keeping both sides' lines.  It is useful for a file to which each
-branch adds entries at the same place, such as a changelog.
+lines, by keeping both sides' lines.
 [Documentation](merge-keep-both-additions) at top of file.
 
 ### resolve-adjacent-conflicts

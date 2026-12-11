@@ -145,6 +145,64 @@ expect_driver no-final-newline \
   0 \
   'A\nb\nC'
 
+# When our additions are a prefix of theirs, the driver keeps their additions.
+expect_driver ours-prefix-of-theirs \
+  'a\nb\n' \
+  'a\nX\nb\n' \
+  'a\nX\nY\nb\n' \
+  0 \
+  'a\nX\nY\nb\n'
+
+# When our additions are a suffix of theirs, the driver keeps their additions.
+expect_driver ours-suffix-of-theirs \
+  'a\nb\n' \
+  'a\nY\nb\n' \
+  'a\nX\nY\nb\n' \
+  0 \
+  'a\nX\nY\nb\n'
+
+# When their additions are a prefix of ours, the driver keeps our additions.
+expect_driver theirs-prefix-of-ours \
+  'a\nb\n' \
+  'a\nX\nY\nb\n' \
+  'a\nX\nb\n' \
+  0 \
+  'a\nX\nY\nb\n'
+
+# When their additions are a suffix of ours, the driver keeps our additions.
+expect_driver theirs-suffix-of-ours \
+  'a\nb\n' \
+  'a\nX\nY\nb\n' \
+  'a\nY\nb\n' \
+  0 \
+  'a\nX\nY\nb\n'
+
+# A suffix of a line is not a suffix of the lines:  the driver keeps both
+# additions.
+expect_driver partial-line-suffix \
+  'a\nb\n' \
+  'a\nX\nb\n' \
+  'a\nYX\nb\n' \
+  0 \
+  'a\nX\nYX\nb\n'
+
+# When the additions share a line but neither is a prefix or a suffix of the
+# other, the driver keeps both additions.
+expect_driver shared-line-not-prefix \
+  'a\nb\n' \
+  'a\nX\nZ\nb\n' \
+  'a\nX\nY\nb\n' \
+  0 \
+  'a\nX\nZ\nX\nY\nb\n'
+
+# With CRLF line endings, the driver keeps the longer addition.
+expect_driver crlf-prefix \
+  'a\r\nb\r\n' \
+  'a\r\nX\r\nb\r\n' \
+  'a\r\nX\r\nY\r\nb\r\n' \
+  0 \
+  'a\r\nX\r\nY\r\nb\r\n'
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures test failure(s)" >&2
   exit 1

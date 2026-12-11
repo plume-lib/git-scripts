@@ -5,9 +5,11 @@
 #
 # This driver merges a file with `git merge-file`, as git's default merge
 # driver does, but it resolves each conflict in which both sides only added
-# lines (that is, the base version of the conflict is empty) by keeping our
-# lines and then their lines.  It leaves every other conflict, such as one in
-# which both sides edited the same line, for a person to resolve.
+# lines (that is, the base version of the conflict is empty).  If one side's
+# added lines are a prefix or a suffix of the other side's added lines, the
+# driver keeps the longer side's lines; otherwise, it keeps our lines and then
+# their lines.  It leaves every other conflict, such as one in which both
+# sides edited the same line, for a person to resolve.
 #
 # This driver is useful for a file to which each branch adds entries at the
 # same place, such as a changelog or a list of release notes.  Unlike git's
@@ -34,10 +36,14 @@
 # greater than 1 on error.
 #
 # Limitations:
-#  * When both sides added lines at the same place, our lines come first.
-#    If the file's order matters within such a place, check the result.
-#  * When both sides added the same line at the same place, the result
-#    contains that line twice, as with git's "union" driver.
+#  * When both sides added lines at the same place, and neither side's lines
+#    are a prefix or a suffix of the other side's, our lines come first.  If
+#    the file's order matters within such a place, check the result.
+#  * When both sides added lines at the same place, a line that both sides
+#    added appears twice in the result, unless one side's lines are a prefix
+#    or a suffix of the other side's.  For example, if we added X and they
+#    added X and Y, the result contains X and Y, but if we added X and Z and
+#    they added X and Y, the result contains X, Z, X, and Y.
 #  * The conflict markers of each remaining conflict are diff3-style, whatever
 #    `merge.conflictStyle` says, because the driver needs the base section of
 #    each conflict to decide whether to resolve it.
@@ -105,6 +111,15 @@ awk -v marker_size="$internal_marker_size" -v output_marker_size="$marker_size" 
   function is_marker(line, marker) {
     return line == marker || index(line, marker " ") == 1
   }
+  # True if the lines `s` are a prefix of the lines `t`.  Each of `s` and `t`
+  # is a string of zero or more lines, each ending with a newline.
+  function is_prefix(s, t) { return substr(t, 1, length(s)) == s }
+  # True if the lines `s` are a suffix of the lines `t`.  Each of `s` and `t`
+  # is a string of zero or more lines, each ending with a newline.
+  function is_suffix(s, t,   start) {
+    start = length(t) - length(s)
+    return start >= 0 && substr(t, start + 1) == s && (start == 0 || substr(t, start, 1) == "\n")
+  }
   # Return the marker line `line`, with its marker shortened to
   # `output_marker_size` characters.  The label and any carriage return remain.
   function shorten(line) {
@@ -133,8 +148,15 @@ awk -v marker_size="$internal_marker_size" -v output_marker_size="$marker_size" 
   section == 2 && line == theirs_marker { section = 3; theirs_line = $0; next }
   section == 3 && is_marker(line, end_marker) {
     if (base == "") {
-      # Both sides only added lines.
-      printf "%s%s", ours, theirs
+      # Both sides only added lines.  If the lines of one side are a prefix or
+      # a suffix of the lines of the other side, keep only the longer lines.
+      if (is_prefix(ours, theirs) || is_suffix(ours, theirs)) {
+        printf "%s", theirs
+      } else if (is_prefix(theirs, ours) || is_suffix(theirs, ours)) {
+        printf "%s", ours
+      } else {
+        printf "%s%s", ours, theirs
+      }
     } else {
       printf "%s\n%s%s\n%s%s\n%s%s\n", shorten(ours_line), ours, shorten(base_line), base,
         shorten(theirs_line), theirs, shorten($0)
