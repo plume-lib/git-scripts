@@ -23,10 +23,14 @@ REPONAME=$3
 # Problem with "git ls-remote": it may ask for GitHub credentials.
 # (It also downloads more information than `wget` or `curl` does.)
 # export GITEXISTS="git ls-remote"
+# Each command gives up on a stalled connection after 30 seconds and tries
+# 3 times in all.  Without a limit, a stalled connection can hang a CI job
+# until the CI service kills it.  Neither command retries a "404 Not Found"
+# response, which means that the fork does not exist.
 if command -v wget > /dev/null; then
-  GITEXISTS="wget -q --spider"
+  GITEXISTS="wget -q --spider --timeout=30 --tries=3"
 elif command -v curl > /dev/null; then
-  GITEXISTS="curl --output /dev/null --silent --head --fail --location"
+  GITEXISTS="curl --output /dev/null --silent --head --fail --location --connect-timeout 30 --max-time 30 --retry 2"
 else
   echo "git-find-fork: Neither wget nor curl is installed" >&2
   exit 2
