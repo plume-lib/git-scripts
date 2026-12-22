@@ -10,6 +10,20 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 url=$("$SCRIPT_DIR"/pr-number --url)
 echo "$url"
 
+# Under WSL, the browser is usually a Windows process, which `pgrep` cannot see
+# and `xdg-open` does not use.
+if [ -n "${WSL_DISTRO_NAME:-}" ] \
+  && command -v tasklist.exe > /dev/null 2>&1 \
+  && command -v rundll32.exe > /dev/null 2>&1; then
+  windows_browsers='firefox|chrome|chromium|brave|msedge|opera|vivaldi'
+  if tasklist.exe /FO CSV /NH < /dev/null 2> /dev/null \
+    | grep -qiE "^\"($windows_browsers)\\.exe\""; then
+    # Open the URL in the default Windows browser.
+    rundll32.exe url.dll,FileProtocolHandler "$url" < /dev/null > /dev/null 2>&1 &
+    exit 0
+  fi
+fi
+
 # Process names of common browsers.  Linux truncates process names to 15
 # characters, so "chromium-browser" appears as "chromium-browse".
 browsers='firefox|firefox-bin|firefox-esr|chrome|chromium|chromium-browse|brave|msedge|opera|vivaldi-bin|Google Chrome|Safari'
