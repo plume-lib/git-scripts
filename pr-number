@@ -55,16 +55,14 @@ tracked_owner=
 # name of the remote.  Such a failure is normal for a remote that is not on
 # GitHub, so report it only if no pull request is found.
 gh_errors=
-gh_stderr=$(mktemp)
-trap 'rm -f "$gh_stderr"' EXIT
-trap 'exit 1' HUP INT TERM
 for r in "$remote" $(git remote | grep -v -x "$remote"); do
   if ! remote_url=$(git remote get-url "$r" 2> /dev/null); then
     continue
   fi
-  if ! repo_json=$(gh repo view "$remote_url" --json nameWithOwner,parent 2> "$gh_stderr"); then
+  # If the command fails, $repo_json is its error output rather than JSON.
+  if ! repo_json=$(gh repo view "$remote_url" --json nameWithOwner,parent 2>&1); then
     gh_errors="${gh_errors}pr-number: \"gh repo view\" failed for remote $r:
-$(cat "$gh_stderr")
+$repo_json
 "
     continue
   fi
