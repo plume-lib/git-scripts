@@ -48,6 +48,9 @@ check_result cross-repository-null 41
 check_result fallback-prefers-recently-closed 8342
 check_result fallback-prefers-tracked-owner 8300
 check_result prefer-cross-repository https://github.com/typetools/checker-framework/pull/8342 --url
+# A successful "gh repo view" command can also write to standard error, such as
+# when the environment variable GH_DEBUG is set.
+check_result repo-view-warns 8342
 
 gh_error='pr-number: "gh repo view" failed for remote origin:
 error connecting to api.github.com

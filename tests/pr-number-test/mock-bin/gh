@@ -11,7 +11,7 @@
 # Such a scenario tests how pr-number ranks the pull requests of an owner other
 # than the tracked remote's owner.
 case "$PR_NUMBER_TEST_SCENARIO" in
-  prefer-open)
+  prefer-open | repo-view-warns)
     smillst_open=
     typetools_open=8342:smillst:true
     smillst_all=39:smillst:false:2026-12-01T00:00:00Z
@@ -114,6 +114,9 @@ case "$*" in
         echo "error connecting to api.github.com" >&2
         echo "check your internet connection or https://githubstatus.com" >&2
         exit 1
+        ;;
+      repo-view-warns)
+        echo "a warning from gh" >&2
         ;;
     esac
     echo '{"nameWithOwner":"smillst/checker-framework","parent":{"owner":{"login":"typetools"},"name":"checker-framework"}}'
