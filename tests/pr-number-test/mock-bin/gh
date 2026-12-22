@@ -11,7 +11,7 @@
 # Such a scenario tests how pr-number ranks the pull requests of an owner other
 # than the tracked remote's owner.
 case "$PR_NUMBER_TEST_SCENARIO" in
-  prefer-open)
+  prefer-open | repo-view-warns)
     smillst_open=
     typetools_open=8342:smillst:true
     smillst_all=39:smillst:false:2026-12-01T00:00:00Z
@@ -59,6 +59,12 @@ case "$PR_NUMBER_TEST_SCENARIO" in
     smillst_all=
     typetools_all="8301:typetools:false:2026-12-07T00:00:00Z 8300:smillst:true:2025-01-01T00:00:00Z"
     ;;
+  repo-view-fails | repo-view-fails-for-one-remote)
+    smillst_open=
+    typetools_open=
+    smillst_all=
+    typetools_all=
+    ;;
   cross-repository-null)
     smillst_open=41:smillst:null
     typetools_open=
@@ -103,7 +109,20 @@ fields=headRepositoryOwner,isCrossRepository,closedAt
 # that the shell splits each variable into its pull requests.
 case "$*" in
   "repo view git@github.com:smillst/checker-framework.git --json nameWithOwner,parent")
+    case "$PR_NUMBER_TEST_SCENARIO" in
+      repo-view-fails*)
+        echo "error connecting to api.github.com" >&2
+        echo "check your internet connection or https://githubstatus.com" >&2
+        exit 1
+        ;;
+      repo-view-warns)
+        echo "a warning from gh" >&2
+        ;;
+    esac
     echo '{"nameWithOwner":"smillst/checker-framework","parent":{"owner":{"login":"typetools"},"name":"checker-framework"}}'
+    ;;
+  "repo view git@github.com:typetools/checker-framework.git --json nameWithOwner,parent")
+    echo '{"nameWithOwner":"typetools/checker-framework","parent":null}'
     ;;
   "pr list --repo smillst/checker-framework --head issue8340 --state open --json "[a-z]*",$fields")
     # shellcheck disable=SC2086

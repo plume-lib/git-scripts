@@ -41,6 +41,23 @@ add_word() {
   esac
 }
 
+# Print, as JSON, the GitHub slug (such as "ORG/REPO") and the parent of a
+# remote's repository.
+# Argument: the name of a remote, such as "origin".
+view_repo() {
+  gh repo view "$(git remote get-url "$1")" --json nameWithOwner,parent
+}
+
+# Print, to standard error, the error output of "gh repo view" for each remote
+# in $failed_remotes.  Rerunning the command is simpler than saving its error
+# output, which must be kept separate from the JSON that it prints.
+report_failed_remotes() {
+  for r in $failed_remotes; do
+    echo "pr-number: \"gh repo view\" failed for remote $r:" >&2
+    view_repo "$r" > /dev/null || true
+  done
+}
+
 # The same branch may exist in several of the repositories that this clone has
 # remotes for, and the pull request may have been made from any of them.  Search
 # every remote's repository, plus the parent of each that is a fork, starting
@@ -51,11 +68,16 @@ owners=
 # The owner of the repository of the remote that the branch tracks, such as
 # "smillst" for git@github.com:smillst/checker-framework.git.
 tracked_owner=
+# The name of each remote for which "gh repo view" failed.  Such a failure is
+# normal for a remote that is not on GitHub, so report it only if no pull
+# request is found.
+failed_remotes=
 for r in "$remote" $(git remote | grep -v -x "$remote"); do
-  if ! remote_url=$(git remote get-url "$r" 2> /dev/null); then
+  if ! git remote get-url "$r" > /dev/null 2>&1; then
     continue
   fi
-  if ! repo_json=$(gh repo view "$remote_url" --json nameWithOwner,parent 2> /dev/null); then
+  if ! repo_json=$(view_repo "$r" 2> /dev/null); then
+    failed_remotes=$(add_word "$failed_remotes" "$r")
     continue
   fi
   for repo in \
@@ -72,6 +94,7 @@ done
 
 if [ -z "$repos" ]; then
   echo "pr-number: no GitHub repository found among this clone's remotes" >&2
+  report_failed_remotes
   exit 1
 fi
 
@@ -123,4 +146,5 @@ for state in open all; do
 done
 
 echo "pr-number: no pull request found for branch $head_branch in $repos" >&2
+report_failed_remotes
 exit 1

@@ -9,9 +9,15 @@ case "$*" in
     ;;
   remote)
     echo origin
+    if [ "$PR_NUMBER_TEST_SCENARIO" = repo-view-fails-for-one-remote ]; then
+      echo upstream
+    fi
     ;;
   "remote get-url origin")
     echo git@github.com:smillst/checker-framework.git
+    ;;
+  "remote get-url upstream")
+    echo git@github.com:typetools/checker-framework.git
     ;;
   *)
     echo "unexpected git invocation: $*" >&2
