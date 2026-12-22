@@ -51,11 +51,21 @@ owners=
 # The owner of the repository of the remote that the branch tracks, such as
 # "smillst" for git@github.com:smillst/checker-framework.git.
 tracked_owner=
+# The error output of each "gh repo view" command that failed, preceded by the
+# name of the remote.  Such a failure is normal for a remote that is not on
+# GitHub, so report it only if no pull request is found.
+gh_errors=
+gh_stderr=$(mktemp)
+trap 'rm -f "$gh_stderr"' EXIT
+trap 'exit 1' HUP INT TERM
 for r in "$remote" $(git remote | grep -v -x "$remote"); do
   if ! remote_url=$(git remote get-url "$r" 2> /dev/null); then
     continue
   fi
-  if ! repo_json=$(gh repo view "$remote_url" --json nameWithOwner,parent 2> /dev/null); then
+  if ! repo_json=$(gh repo view "$remote_url" --json nameWithOwner,parent 2> "$gh_stderr"); then
+    gh_errors="${gh_errors}pr-number: \"gh repo view\" failed for remote $r:
+$(cat "$gh_stderr")
+"
     continue
   fi
   for repo in \
@@ -72,6 +82,7 @@ done
 
 if [ -z "$repos" ]; then
   echo "pr-number: no GitHub repository found among this clone's remotes" >&2
+  printf '%s' "$gh_errors" >&2
   exit 1
 fi
 
@@ -123,4 +134,5 @@ for state in open all; do
 done
 
 echo "pr-number: no pull request found for branch $head_branch in $repos" >&2
+printf '%s' "$gh_errors" >&2
 exit 1
