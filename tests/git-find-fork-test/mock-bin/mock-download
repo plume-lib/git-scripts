@@ -1,0 +1,21 @@
+#!/bin/sh
+
+# A mock of `wget` and `curl`, for testing git-find-fork.
+# The Nth invocation exits with the Nth status in ${MOCK_STATUSES}, which is
+# separated by spaces.
+# Each invocation appends its arguments, as one line, to file ${MOCK_LOG}.
+
+# The caller's PATH contains only mocks.
+PATH=/usr/bin:/bin
+
+echo "$*" >> "$MOCK_LOG"
+attempt=$(grep -c '' "$MOCK_LOG")
+
+# shellcheck disable=SC2086  # split ${MOCK_STATUSES} into words
+set -- $MOCK_STATUSES
+if [ "$attempt" -gt "$#" ]; then
+  echo "mock-download: unexpected attempt $attempt" >&2
+  exit 99
+fi
+shift $((attempt - 1))
+exit "$1"
