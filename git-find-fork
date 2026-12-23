@@ -6,6 +6,9 @@
 # Prints the first one of these that exists:
 #   https://github.com/${ORG}/${REPO}.git
 #   https://github.com/${UPSTREAM_ORG}/${REPO}.git
+# If the script cannot determine whether the fork exists, such as because of a
+# network failure, it prints only a diagnostic, to standard error, and exits with
+# nonzero status.
 
 # Often, you can use the `git-clone-related` script instead of this one.
 
@@ -23,18 +26,41 @@ REPONAME=$3
 # Problem with "git ls-remote": it may ask for GitHub credentials.
 # (It also downloads more information than `wget` or `curl` does.)
 # export GITEXISTS="git ls-remote"
+# Each command makes one attempt and gives up on a stalled connection after 30
+# seconds.  Without a limit, a stalled connection can hang a CI job until the CI
+# service kills it.  The loop below does the retrying, because `wget --tries`
+# does not retry a stalled TLS handshake, and because `curl --retry` waits for as
+# long as the server's "Retry-After" header says.
+# HTTP_ERROR_STATUS is the command's exit status when the server responds with
+# an HTTP error, such as "404 Not Found".
 if command -v wget > /dev/null; then
-  GITEXISTS="wget -q --spider"
+  GITEXISTS="wget -q --spider --timeout=30 --tries=1"
+  HTTP_ERROR_STATUS=8
 elif command -v curl > /dev/null; then
-  GITEXISTS="curl --output /dev/null --silent --head --fail --location"
+  GITEXISTS="curl --output /dev/null --silent --head --fail --location --connect-timeout 30 --max-time 30"
+  HTTP_ERROR_STATUS=22
 else
   echo "git-find-fork: Neither wget nor curl is installed" >&2
   exit 2
 fi
 
-if (${GITEXISTS} "https://github.com/${ORG}/${REPONAME}.git" > /dev/null); then
-  OWNER="${ORG}"
-else
-  OWNER="${UPSTREAM_ORG}"
-fi
-echo "https://github.com/${OWNER}/${REPONAME}.git"
+FORK_URL="https://github.com/${ORG}/${REPONAME}.git"
+MAX_ATTEMPTS=3
+attempt=1
+while true; do
+  ${GITEXISTS} "${FORK_URL}" > /dev/null
+  status=$?
+  if [ "${status}" -eq 0 ]; then
+    echo "${FORK_URL}"
+    exit 0
+  elif [ "${status}" -eq "${HTTP_ERROR_STATUS}" ]; then
+    echo "https://github.com/${UPSTREAM_ORG}/${REPONAME}.git"
+    exit 0
+  elif [ "${attempt}" -eq "${MAX_ATTEMPTS}" ]; then
+    # Do not print the upstream repository, because the fork might exist.
+    echo "git-find-fork: Cannot determine whether ${FORK_URL} exists; the last of ${MAX_ATTEMPTS} attempts failed with status ${status}: ${GITEXISTS}" >&2
+    exit 3
+  fi
+  attempt=$((attempt + 1))
+  sleep 2
+done

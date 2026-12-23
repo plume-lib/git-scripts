@@ -29,4 +29,5 @@ jobs:
           # TODO: reinstate `make test` and remove the other `make` calls.
           # make test
           make -C tests/resolve-adjacent-conflicts-test && make -C tests/resolve-import-conflicts-test
+          ./tests/git-find-fork-test/test-git-find-fork.sh
           ./tests/merge-keep-both-additions-test/test-merge-keep-both-additions.sh
