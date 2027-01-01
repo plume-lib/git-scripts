@@ -191,6 +191,9 @@ else
   fi
   echo "${SCRIPT_NAME}: About to run: git clone -q -b ${REPO_BRANCH} $* ${REPO_URL} ${DESTINATION}"
   echo "${SCRIPT_NAME}:   in directory ${PWD}"
+  # REPO_URL can be a fork, and a log does not otherwise show which repository is upstream.
+  # `rerun-failed-ci` (from https://github.com/plume-lib/manage-git-branches ) parses this line.
+  echo "${SCRIPT_NAME}: upstream repository of ${DESTINATION} is ${UPSTREAM_REPO_URL}"
   # Try twice in case of network lossage.  60 seconds is not enough to clone a branch of the JDK.
   if ! timeout 180 git clone -q -b "${REPO_BRANCH}" "$@" "${REPO_URL}" "${DESTINATION}"; then
     echo "Retrying 'git clone ... ${REPO_URL} ${DESTINATION}'"

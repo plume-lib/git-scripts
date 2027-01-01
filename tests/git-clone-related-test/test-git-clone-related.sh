@@ -15,6 +15,10 @@ ARGS=$3
 GOAL_REPO=$4
 GOAL_BRANCH=$5
 
+# The last two words of $ARGS are UPSTREAM_ORG and REPO_NAME.
+ARGS_BUT_LAST=${ARGS% *}
+GOAL_UPSTREAM_REPO="https://github.com/${ARGS_BUT_LAST##* }/${ARGS##* }.git"
+
 DEBUG=
 # DEBUG=--debug
 
@@ -42,7 +46,12 @@ unset GITHUB_HEAD_REF
 
 echo "$0: About to run: (cd $startdir && ${GIT_SCRIPTS}/git-clone-related $DEBUG $ARGS $resultdir)"
 # shellcheck disable=SC2086  # $DEBUG and $ARGS should not be quoted
-(cd "$startdir" && "${GIT_SCRIPTS}"/git-clone-related $DEBUG $ARGS "$resultdir")
+if ! output=$(cd "$startdir" && "${GIT_SCRIPTS}"/git-clone-related $DEBUG $ARGS "$resultdir"); then
+  echo "$output"
+  echo "error: git-clone-related failed"
+  exit 2
+fi
+echo "$output"
 echo "$0: Done: (cd $startdir && ${GIT_SCRIPTS}/git-clone-related $DEBUG $ARGS $resultdir)"
 
 clonedrepo=$(git -C "$resultdir" config --get remote.origin.url)
@@ -57,6 +66,12 @@ fi
 if [ "$clonedbranch" != "$GOAL_BRANCH" ]; then
   echo "error: test-git-clone-related.sh \"$1\" \"$2\" \"$3\" \"$4\" \"$5\""
   echo "expected branch $GOAL_BRANCH, got $clonedbranch, in $resultdir"
+  exit 2
+fi
+upstream_line="git-clone-related: upstream repository of $resultdir is $GOAL_UPSTREAM_REPO"
+if ! echo "$output" | grep -qxF "$upstream_line"; then
+  echo "error: test-git-clone-related.sh \"$1\" \"$2\" \"$3\" \"$4\" \"$5\""
+  echo "error: expected this line in the output: $upstream_line"
   exit 2
 fi
 
